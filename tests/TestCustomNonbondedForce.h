@@ -904,6 +904,46 @@ void testSwitchingFunction() {
     }
 }
 
+void testInactiveClassPairLongRangeCorrection() {
+    // Only particles 0 and 1 interact.  The unused pair of two p=1 particles
+    // would have a divergent 1/r^2 tail and must never be integrated.
+    System system;
+    system.setDefaultPeriodicBoxVectors(Vec3(3, 0, 0), Vec3(0, 3, 0), Vec3(0, 0, 3));
+    CustomNonbondedForce* force = new CustomNonbondedForce("scale/r^(p1+p2)");
+    force->addGlobalParameter("scale", 2.0);
+    force->addEnergyParameterDerivative("scale");
+    force->addPerParticleParameter("p");
+    force->setNonbondedMethod(CustomNonbondedForce::CutoffPeriodic);
+    force->setCutoffDistance(1.0);
+    force->setUseLongRangeCorrection(true);
+    for (double p : {3.0, 3.0, 1.0}) {
+        system.addParticle(1.0);
+        force->addParticle({p});
+    }
+    force->addInteractionGroup({0}, {1});
+    system.addForce(force);
+    VerletIntegrator integrator(0.001);
+    Context context(system, integrator, platform);
+    context.setPositions({Vec3(), Vec3(1.25, 0, 0), Vec3(0, 1.25, 0)});
+
+    // Change the active pair without changing the set of classes.  The pair
+    // is beyond the cutoff, so only the long range correction contributes.
+    auto checkCorrection = [&](double p) {
+        State state = context.getState(State::Energy | State::ParameterDerivatives);
+        // The tail integral from 1 to infinity of r^2/r^(3+p) is 1/p.
+        // One of the six pairs in the normalization contributes.
+        double expected = 2*M_PI*9/(6*27*p);
+        ASSERT_EQUAL_TOL(2*expected, state.getPotentialEnergy(), TOL);
+        ASSERT_EQUAL_TOL(expected, state.getEnergyParameterDerivatives().at("scale"), TOL);
+    };
+    checkCorrection(3.0);
+    for (double p : {1.0, 3.0}) {
+        force->setParticleParameters(1, {p});
+        force->updateParametersInContext(context);
+        checkCorrection(p);
+    }
+}
+
 void testLongRangeCorrection() {
     // Create a box of particles.
 
@@ -1767,6 +1807,7 @@ int main(int argc, char* argv[]) {
         testTabulatedFunctionWithLongRangeCorrection();
         testCoulombLennardJones();
         testSwitchingFunction();
+        testInactiveClassPairLongRangeCorrection();
         testLongRangeCorrection();
         testLongRangeCorrectionAfterUpdate();
         testLongRangeCorrectionDerivativesAfterUpdate();

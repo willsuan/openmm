@@ -41,6 +41,7 @@
 #include "lepton/Parser.h"
 #include <atomic>
 #include <cmath>
+#include <limits>
 #include <sstream>
 #include <utility>
 #include <algorithm>
@@ -309,8 +310,8 @@ static const size_t MAX_CACHE_BYTES = 64*1024*1024;
 /**
  * Sum interactionCount*integral over all pairs of classes, reusing integrals computed on
  * the previous call.  An integral depends only on the parameters of the two classes and
- * the global parameters, so when per-particle parameters change, only the pairs involving
- * a class that was not present before need to be integrated again.
+ * the global parameters.  A pair can become active after a parameter update even if
+ * both classes were present before, so check that the pair was integrated too.
  *
  * oldIndex maps each current class to its index on the previous call, or -1 if it is new,
  * so a reusable integral costs one array lookup.
@@ -336,8 +337,11 @@ double CustomNonbondedForceImpl::sumIntegrals(const function<Lepton::CompiledVec
             if (reuse && oldIndex[i] >= 0 && oldIndex[j] >= 0) {
                 int oldI = min(oldIndex[i], oldIndex[j]);
                 int oldJ = max(oldIndex[i], oldIndex[j]);
-                values.back() = oldIntegrals[triangularIndex(oldI, oldJ, numOldClasses)];
-                continue;
+                double integral = oldIntegrals[triangularIndex(oldI, oldJ, numOldClasses)];
+                if (!std::isnan(integral)) {
+                    values.back() = integral;
+                    continue;
+                }
             }
             missing.push_back(pairs.size()-1);
         }
@@ -362,8 +366,9 @@ double CustomNonbondedForceImpl::sumIntegrals(const function<Lepton::CompiledVec
 
     // Record the integrals for the next call and add everything up.
 
+    // Mark inactive pairs with NaN since zero is a valid integral.
     if (remember)
-        newIntegrals.assign(triangularSize(numClasses), 0.0);
+        newIntegrals.assign(triangularSize(numClasses), numeric_limits<double>::quiet_NaN());
     else
         newIntegrals.clear();
     double sum = 0;
