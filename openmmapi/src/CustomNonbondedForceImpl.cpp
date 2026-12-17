@@ -288,7 +288,8 @@ void CustomNonbondedForceImpl::calcLongRangeCorrection(LongRangeCorrectionData& 
         }
     }
 
-    // Compute the coefficient.  Use multiple threads to compute the integrals in parallel.
+    // Skip pairs with zero interactions in both the energy and derivative sums.
+    // Their integrals need not converge even when all the active ones do.
 
     double nPart = (double) context.getSystem().getNumParticles();
     double numInteractions = (nPart*(nPart+1))/2;
@@ -300,9 +301,13 @@ void CustomNonbondedForceImpl::calcLongRangeCorrection(LongRangeCorrectionData& 
             int i = atomicCounter++;
             if (i >= numClasses)
                 break;
-            for (int j = i; j < numClasses; j++)
-                threadSum[threadIndex] += data.interactionCount.at(make_pair(i, j))*integrateInteraction(expression, data.classes[i], data.classes[j],
+            for (int j = i; j < numClasses; j++) {
+                long long int count = data.interactionCount.at(make_pair(i, j));
+                if (count == 0)
+                    continue;
+                threadSum[threadIndex] += count*integrateInteraction(expression, data.classes[i], data.classes[j],
                         computedValues[i], computedValues[j], data, context);
+            }
         }
     });
     threads.waitForThreads();
@@ -325,9 +330,13 @@ void CustomNonbondedForceImpl::calcLongRangeCorrection(LongRangeCorrectionData& 
                 int i = atomicCounter++;
                 if (i >= numClasses)
                     break;
-                for (int j = i; j < numClasses; j++)
-                    threadSum[threadIndex] += data.interactionCount.at(make_pair(i, j))*integrateInteraction(expression, data.classes[i], data.classes[j],
+                for (int j = i; j < numClasses; j++) {
+                    long long int count = data.interactionCount.at(make_pair(i, j));
+                    if (count == 0)
+                        continue;
+                    threadSum[threadIndex] += count*integrateInteraction(expression, data.classes[i], data.classes[j],
                             computedValues[i], computedValues[j], data, context);
+                }
             }
         });
         threads.waitForThreads();
